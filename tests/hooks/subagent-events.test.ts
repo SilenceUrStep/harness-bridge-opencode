@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createSubagentCollector,
+  lifecycleToOutcome,
   mapOutcome,
   matchTaskForEvent,
   type SettledInfo,
@@ -245,5 +246,75 @@ describe('onEnded（终态结算 + 幂等 + 告警路由回调）', () => {
     const collector = createSubagentCollector({ ledger: () => env.ledger, onUnknownOutcome: onUnknown });
     await collector.onEnded({ runId: 'ghost', outcome: '???' });
     expect(onUnknown).toHaveBeenCalledWith({ taskId: null, outcome: '???' });
+  });
+});
+
+describe('onLifecycleEvent（lifecycle 流主通道；03 §2.2）', () => {
+  it('phase:end + stopReason → success 结算（sessionKey 匹配）', async () => {
+    const rec = seedRunning({ label: 'hboc:notag' });
+    env.ledger.updateTaskStatus(rec.id, 'running', { sessionId: 'child_lc_1' });
+    const settled: SettledInfo[] = [];
+    const collector = createSubagentCollector({ ledger: () => env.ledger, onSettled: (i) => settled.push(i) });
+    await collector.onLifecycleEvent({
+      stream: 'lifecycle',
+      sessionKey: 'child_lc_1',
+      data: { phase: 'end', stopReason: 'completed', terminalReply: { disposition: 'accepted' } },
+    });
+    expect(env.ledger.getTask(rec.id)?.status).toBe('success');
+    expect(settled[0]?.source).toBe('agent_lifecycle');
+    expect(settled[0]?.outcome).toBe('ok');
+  });
+
+  it('phase:error（error 文本）→ failed 结算并告警', async () => {
+    const rec = seedRunning({});
+    env.ledger.updateTaskStatus(rec.id, 'running', { meta: { sessionKey: 'child_lc_2' } });
+    const collector = createSubagentCollector({ ledger: () => env.ledger });
+    await collector.onLifecycleEvent({
+      stream: 'lifecycle',
+      sessionKey: 'child_lc_2',
+      data: { phase: 'error', error: 'ACP adapter crashed' },
+    });
+    expect(env.ledger.getTask(rec.id)?.status).toBe('failed');
+  });
+
+  it('timeoutPhase → timeout；unknown 相位/中间态/未绑定 → 不动（终态留给其余路）', async () => {
+    const rec = seedRunning({});
+    env.ledger.updateTaskStatus(rec.id, 'running', { sessionId: 'child_lc_3' });
+    const collector = createSubagentCollector({ ledger: () => env.ledger });
+    await collector.onLifecycleEvent({ sessionKey: 'child_lc_3', data: { phase: 'start' } });
+    await collector.onLifecycleEvent({ sessionKey: 'child_lc_3', data: { phase: 'end' } });
+    expect(env.ledger.getTask(rec.id)?.status).toBe('running');
+    await collector.onLifecycleEvent({
+      sessionKey: 'child_lc_3',
+      data: { phase: 'end', timeoutPhase: 'run-timeout' },
+    });
+    expect(env.ledger.getTask(rec.id)?.status).toBe('timeout');
+    const unbound = seedRunning({});
+    await collector.onLifecycleEvent({ sessionKey: 'nowhere', data: { phase: 'end', stopReason: 'completed' } });
+    expect(env.ledger.getTask(unbound.id)?.status).toBe('running');
+  });
+
+  it('与 subagent_ended 双路幂等（先到先得，终态不覆写）', async () => {
+    const rec = seedRunning({ runId: 'run_lc' });
+    const collector = createSubagentCollector({ ledger: () => env.ledger });
+    await collector.onEnded({ runId: 'run_lc', outcome: 'ok', endedAt: clock });
+    await collector.onLifecycleEvent({
+      sessionKey: 'child_lc_4',
+      data: { phase: 'error', error: 'late frame' },
+    });
+    expect(env.ledger.getTask(rec.id)?.status).toBe('success');
+  });
+});
+
+describe('lifecycleToOutcome（旧插件同款映射）', () => {
+  it('timeout/error/aborted/ok/unknown 全枚举', () => {
+    expect(lifecycleToOutcome({ timeoutPhase: 'x' })).toBe('timeout');
+    expect(lifecycleToOutcome({ stopReason: 'timeout' })).toBe('timeout');
+    expect(lifecycleToOutcome({ error: 'boom' })).toBe('error');
+    expect(lifecycleToOutcome({ aborted: true })).toBe('cancelled');
+    expect(lifecycleToOutcome({ stopReason: 'completed' })).toBe('ok');
+    expect(lifecycleToOutcome({ terminalReply: { disposition: 'accepted' } })).toBe('ok');
+    expect(lifecycleToOutcome(undefined)).toBe('unknown');
+    expect(lifecycleToOutcome({ phase: 'end' })).toBe('unknown');
   });
 });

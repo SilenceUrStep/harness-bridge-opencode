@@ -57,6 +57,20 @@ export interface SubagentCtx {
   sessionKey?: string;
 }
 
+/** 宿主 agent events lifecycle 流事件（streams:["lifecycle"]）——旧插件实测形状 */
+export interface AgentLifecycleEvent {
+  stream?: string;
+  sessionKey?: string;
+  data?: {
+    phase?: string;
+    stopReason?: string;
+    timeoutPhase?: string;
+    error?: string;
+    aborted?: boolean;
+    terminalReply?: { disposition?: string; text?: string };
+  };
+}
+
 // ---------------------------------------------------------------------------
 // outcome 枚举映射（01 §1.7 / 03 §2.2：ok/error/timeout/killed/reset/deleted）
 // ---------------------------------------------------------------------------
@@ -109,7 +123,7 @@ export interface SettledInfo {
   mapping: OutcomeMapping;
   /** true = 本次结算实际写入（false = 终态已先到先得，幂等跳过） */
   applied: boolean;
-  source: 'subagent_spawned' | 'subagent_progress' | 'subagent_ended';
+  source: 'subagent_spawned' | 'subagent_progress' | 'subagent_ended' | 'agent_lifecycle';
 }
 
 export interface SubagentCollectorDeps {
@@ -180,6 +194,23 @@ function keyOf(rec: TaskRecord, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+/**
+ * lifecycle 流 phase:end/error 数据 → 官方 outcome 枚举（旧插件 official-collector 同款映射）：
+ * 超时终态（timeoutPhase 或 stopReason=timeout）→ timeout；有 error 文本 → error；
+ * aborted → cancelled；有 stopReason 或 terminalReply → ok；其余 → unknown（不定态，
+ * 终态留给 subagent_ended / lost-sweep，不瞎判）。
+ */
+export function lifecycleToOutcome(
+  data: AgentLifecycleEvent['data'],
+): 'ok' | 'error' | 'timeout' | 'cancelled' | 'unknown' {
+  if (!data) return 'unknown';
+  if (data.timeoutPhase || data.stopReason === 'timeout') return 'timeout';
+  if (data.error && data.error.trim() !== '') return 'error';
+  if (data.aborted) return 'cancelled';
+  if (data.stopReason || data.terminalReply) return 'ok';
+  return 'unknown';
+}
+
 /** sessionKey 串台防御：任务已知 sessionKey 与事件 childSessionKey 不匹配 → 丢弃 */
 function isForeignFrame(rec: TaskRecord, childSessionKey: string | null): boolean {
   if (childSessionKey === null) return false;
@@ -195,6 +226,7 @@ export interface SubagentCollector {
   onSpawned: (event: SubagentSpawnEvent, ctx?: SubagentCtx) => Promise<void>;
   onProgress: (event: SubagentProgressEvent, ctx?: SubagentCtx) => Promise<void>;
   onEnded: (event: SubagentEndEvent, ctx?: SubagentCtx) => Promise<void>;
+  onLifecycleEvent: (event: AgentLifecycleEvent) => Promise<void>;
   /** 串台丢弃/未匹配等计数（排障观测用） */
   stats: () => SubagentCollectorStats;
 }
@@ -390,6 +422,38 @@ export function createSubagentCollector(deps: SubagentCollectorDeps): SubagentCo
         }
         const outcome = (rawOutcome ?? 'unknown') as SubagentOutcome;
         settle('subagent_ended', rec, mapping, event, outcome);
+      });
+    },
+
+    async onLifecycleEvent(event: AgentLifecycleEvent) {
+      await safeRun('agent_lifecycle', () => {
+        if (event.stream && event.stream !== 'lifecycle') return;
+        const data = event.data;
+        // 终态相位：end（正常/超时）与 error（崩溃/结果错误）；start/model/finishing 中间态不处理
+        if (data?.phase !== 'end' && data?.phase !== 'error') return;
+        const sessionKey = event.sessionKey?.trim();
+        if (!sessionKey) return;
+        const outcome = lifecycleToOutcome(data);
+        if (outcome === 'unknown') {
+          // 无终态证据：不定态（终态留给 subagent_ended / lost-sweep）
+          return;
+        }
+        const ledger = deps.ledger();
+        // lifecycle 事件的 runId 是子会话 agent run id（≠ spawn runId，旧插件实测）：
+        // 按 sessionKey 匹配（bind 回写过 sessionId/meta.sessionKey 的任务命中）
+        const running = ledger.listTasks({ status: 'running' });
+        const rec =
+          running.find((r) => r.sessionId === sessionKey || keyOf(r, 'sessionKey') === sessionKey) ?? null;
+        if (rec === null) return; // 主会话自身 end 相位/未绑定任务：不匹配，静默
+        if (isTerminalTaskStatus(rec.status)) return; // 先到先得（三路幂等）
+        const mapped: OutcomeMapping = {
+          status:
+            outcome === 'ok' ? 'success' : outcome === 'error' ? 'failed' : outcome === 'timeout' ? 'timeout' : 'lost',
+          reason: `lifecycle 流 phase:${data.phase}（stopReason=${data.stopReason ?? '无'}${data.timeoutPhase ? ` timeoutPhase=${data.timeoutPhase}` : ''}）`,
+          alertWorthy: outcome === 'error' || outcome === 'timeout',
+        };
+        const mappedOutcome: SubagentOutcome = outcome === 'cancelled' ? 'killed' : outcome;
+        settle('agent_lifecycle', rec, mapped, { endedAt: now(), error: data.error }, mappedOutcome);
       });
     },
 

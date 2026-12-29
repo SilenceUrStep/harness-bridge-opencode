@@ -201,3 +201,32 @@ describe('oc_tasks 组装函数（buildTasksList）', () => {
     expect(result.tasks[0]?.title).toBe('失败任务');
   });
 });
+
+describe('oc_tasks bind（spawn 回执回写）', () => {
+  it('bind runId+sessionKey → meta 回写 + sessionId 落位 + spawned 事件留痕', async () => {
+    const rec = env.ledger.insertTask({
+      tag: 'wb-dev', title: 't', status: 'running', source: 'acp', startedAt: clock, meta: {},
+    });
+    const res = await ocTasksExecute({ runtime: () => env }, {
+      bind: { taskId: rec.id, runId: 'run_x1', sessionKey: 'agent:main:acp:abc' },
+    }, {});
+    expect(res).toMatchObject({ bound: rec.id, sessionId: 'agent:main:acp:abc', meta: { runId: 'run_x1', sessionKey: 'agent:main:acp:abc' } });
+    const after = env.ledger.getTask(rec.id);
+    expect(after?.sessionId).toBe('agent:main:acp:abc');
+    expect(after?.meta?.['runId']).toBe('run_x1');
+    expect(env.ledger.listEvents(rec.id).some((e) => e.kind === 'spawned' && (e.payload as Record<string, unknown>)?.['hook'] === 'oc_tasks.bind')).toBe(true);
+  });
+
+  it('终态任务拒绝绑定；runId 不覆写（幂等）；空回执显性报错', async () => {
+    const done = env.ledger.insertTask({
+      tag: '', title: 't2', status: 'success', source: 'acp', startedAt: clock, meta: {},
+    });
+    await expect(ocTasksExecute({ runtime: () => env }, { bind: { taskId: done.id, runId: 'r' } }, {})).resolves.toMatchObject({ error: expect.stringContaining('终态') });
+    const rec = env.ledger.insertTask({
+      tag: '', title: 't3', status: 'running', source: 'acp', startedAt: clock, meta: { runId: 'orig' },
+    });
+    await ocTasksExecute({ runtime: () => env }, { bind: { taskId: rec.id, sessionKey: 'sk1' } }, {});
+    expect(env.ledger.getTask(rec.id)?.meta?.['runId']).toBe('orig');
+    await expect(ocTasksExecute({ runtime: () => env }, { bind: { taskId: rec.id } }, {})).resolves.toMatchObject({ error: expect.stringContaining('至少提供') });
+  });
+});

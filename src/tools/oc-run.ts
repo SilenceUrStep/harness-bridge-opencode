@@ -250,8 +250,9 @@ export async function ocRunExecute(
     timeoutMs: resolved.timeoutMs,
     spawnPlan: plan,
     instruction:
-      `立即执行官方子代理派单：sessions_spawn(runtime="acp", agentId=${plan.agentId ?? '(默认)'}, ` +
-      `cwd="${plan.cwd}", label="${plan.label}")，任务书全文 = spawnPlan.taskText`,
+      `两步执行：① sessions_spawn(runtime="acp", agentId=${plan.agentId ?? '(默认)'}, ` +
+      `cwd="${plan.cwd}", label="${plan.label}")，任务书全文 = spawnPlan.taskText；` +
+      `② 拿到回执后立即调 oc_tasks({bind: {taskId: "${rec.id}", runId: <回执runId>, sessionKey: <回执childSessionKey>}}) 绑定回执（终态结算依赖）`,
     notes,
   };
 }

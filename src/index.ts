@@ -56,6 +56,7 @@ import {
 } from './hooks/turn-prepare.js';
 import { createStatusLineHook } from './hooks/statusline.js';
 import {
+  type AgentLifecycleEvent,
   createSubagentCollector,
   type SettledInfo,
   type SubagentEndEvent,
@@ -348,6 +349,19 @@ const entry = definePluginEntry({
     api.on('subagent_spawned', (event: SubagentSpawnEvent, ctx) => collector.onSpawned(event, ctx ?? undefined));
     api.on('subagent_progress', (event: SubagentProgressEvent, ctx) => collector.onProgress(event, ctx ?? undefined));
     api.on('subagent_ended', (event: SubagentEndEvent, ctx) => collector.onEnded(event, ctx ?? undefined));
+
+    // ---- 宿主内置 agent events lifecycle 流订阅（03 §2.2 三路终态结算的主通道）----
+    // 宿主 ACP spawn 不派发 subagent_spawned（旧插件 12-12 实测），runId/sessionKey 绑定
+    // 断链；lifecycle 流对子 run 完整派发终态相位（phase:end/error），按 sessionKey 匹配
+    // 结算（与 subagent_ended 双路幂等，ledger 终态先到先得）。optional-chaining 兜底旧宿主。
+    const agentEvents = (api as { agent?: { events?: { registerAgentEventSubscription?: (sub: { id: string; streams: string[]; handle: (event: AgentLifecycleEvent) => void }) => void } } }).agent?.events;
+    agentEvents?.registerAgentEventSubscription?.({
+      id: 'harness-bridge-opencode-lifecycle',
+      streams: ['lifecycle'],
+      handle: (event: AgentLifecycleEvent) => {
+        void collector.onLifecycleEvent(event);
+      },
+    });
 
     // ---- lost-sweep：启动扫描一次 + 周期兜底定时器（01 §1.2 僵尸清扫；三路终态结算的第三路兜底）----
     let sweepTimer: ReturnType<typeof setInterval> | null = null;

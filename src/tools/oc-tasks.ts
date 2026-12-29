@@ -28,6 +28,13 @@ export const OC_TASKS_TOOL_NAME = 'oc_tasks';
 
 export const ocTasksParameters = Type.Object({
   taskId: Type.Optional(Type.String({ description: '精确查询单个任务（返回记录/参数快照/事件流）' })),
+  bind: Type.Optional(
+    Type.Object({
+      taskId: Type.String({ description: '回执绑定：要绑定的台账任务 id（oc_run 返回的 taskId）' }),
+      runId: Type.Optional(Type.String({ description: '回执绑定：sessions_spawn 回执的 runId' })),
+      sessionKey: Type.Optional(Type.String({ description: '回执绑定：sessions_spawn 回执的 childSessionKey（lifecycle 流结算按此匹配）' })),
+    }),
+  ),
   status: Type.Optional(Type.String({ description: `按状态过滤: ${TASK_STATUSES.join('/')}` })),
   tag: Type.Optional(Type.String({ description: '按标签过滤' })),
   source: Type.Optional(Type.String({ description: `按来源过滤: ${TASK_SOURCES.join('/')}` })),
@@ -65,6 +72,50 @@ export function parseSince(value: unknown): number | null {
     if (!Number.isNaN(parsed)) return parsed;
   }
   throw new Error(`since 不可解析：${String(value)}（支持 epoch 毫秒或 ISO 时间）`);
+}
+
+/** bind 模式：把 sessions_spawn 回执（runId/childSessionKey）回写 running 任务（幂等，终态任务拒绝绑定） */
+export interface OcTaskBindResult {
+  bound: string;
+  sessionId: string | null;
+  meta: Record<string, unknown>;
+}
+
+export function bindTaskReceipt(
+  ledger: Ledger,
+  params: { taskId: string; runId?: string; sessionKey?: string },
+  now: number,
+): OcTaskBindResult | { error: string } {
+  const taskId = params.taskId.trim();
+  const runId = params.runId?.trim() || undefined;
+  const sessionKey = params.sessionKey?.trim() || undefined;
+  if (!runId && !sessionKey) {
+    return { error: 'bind 至少提供 runId 或 sessionKey 之一（来自 sessions_spawn 回执）' };
+  }
+  const rec = ledger.getTask(taskId);
+  if (rec === null) {
+    return { error: `任务不存在: ${taskId}（bind 前置条件 = oc_run 已落卡）` };
+  }
+  if (rec.status !== 'running') {
+    return { error: `任务已终态（${rec.status}），拒绝绑定回执（幂等保护）` };
+  }
+  const metaPatch: Record<string, unknown> = {};
+  if (runId !== undefined && typeof rec.meta?.['runId'] !== 'string') metaPatch['runId'] = runId;
+  if (sessionKey !== undefined) metaPatch['sessionKey'] = sessionKey;
+  const result = ledger.updateTaskStatus(rec.id, 'running', {
+    sessionId: rec.sessionId ?? sessionKey ?? null,
+    meta: metaPatch,
+  });
+  if (!result.applied) {
+    return { error: `回执绑定失败：${result.reason}` };
+  }
+  ledger.appendEvent(rec.id, 'spawned', {
+    hook: 'oc_tasks.bind',
+    runId: runId ?? null,
+    childSessionKey: sessionKey ?? null,
+    boundAt: now,
+  });
+  return { bound: rec.id, sessionId: result.record?.sessionId ?? rec.sessionId ?? null, meta: metaPatch };
 }
 
 export function formatTaskSummaryLine(rec: TaskRecord, now: number): string {
@@ -167,10 +218,17 @@ export async function ocTasksExecute(
   deps: OcToolDeps,
   params: OcTasksParams,
   config: unknown,
-): Promise<OcTaskDetail | OcTasksListResult | OcTasksMailboxResult | { error: string }> {
+): Promise<OcTaskDetail | OcTasksListResult | OcTasksMailboxResult | OcTaskBindResult | { error: string }> {
   const rt = deps.runtime(config);
   const now = rt.now();
 
+  if (params.bind != null && params.bind.taskId != null && params.bind.taskId.trim() !== '') {
+    try {
+      return bindTaskReceipt(rt.ledger, params.bind, now);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
   if (typeof params.taskId === 'string' && params.taskId.trim() !== '') {
     return buildTaskDetail(rt.ledger, params.taskId.trim(), now);
   }
