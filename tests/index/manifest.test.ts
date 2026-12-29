@@ -45,6 +45,9 @@ describe('版本与元数据对齐', () => {
 
   it('manifest id / activation 语义', () => {
     expect(MANIFEST.id).toBe('harness-bridge-opencode');
-    expect(MANIFEST.activation).toBe('always');
+    // openclaw plugins build 会把 "always" 规范化为 { onStartup: true }，两种形式均为启动即激活
+    const activation = MANIFEST.activation as string | { onStartup?: boolean } | undefined;
+    const activates = activation === 'always' || (typeof activation === 'object' && activation?.onStartup === true);
+    expect(activates).toBe(true);
   });
 });
