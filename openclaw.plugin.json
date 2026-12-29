@@ -2,9 +2,249 @@
   "id": "harness-bridge-opencode",
   "version": "0.1.0",
   "displayName": "harness-bridge-opencode",
-  "description": "Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status), and the D1-D7 management domains over the opencode HTTP API / CLI.",
-  "activation": "always",
+  "description": "Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status).",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "additionalProperties": false,
+    "description": "harness-bridge-opencode 插件配置（03 §5.1）",
+    "type": "object",
+    "required": [
+      "dataDir",
+      "tagsFile",
+      "globalWorkspace",
+      "defaultTimeoutMs",
+      "confirm",
+      "notifyCommand",
+      "successNotifyMinDurationMs",
+      "statusLineEnabled",
+      "taskboardFile",
+      "turnPrepareEnabled",
+      "dailyReport",
+      "eventRetentionDays",
+      "sampler",
+      "opencode",
+      "alertRetry"
+    ],
+    "properties": {
+      "dataDir": {
+        "default": "~/.openclaw/harness-bridge-opencode",
+        "description": "台账/日志/标记落位",
+        "type": "string"
+      },
+      "tagsFile": {
+        "default": "",
+        "description": "标签登记表路径覆盖（空 = <dataDir>/tags.yaml）",
+        "type": "string"
+      },
+      "globalWorkspace": {
+        "default": "~/harness_workspaces/opencode",
+        "description": "cwd 最终兜底",
+        "type": "string"
+      },
+      "defaultTimeoutMs": {
+        "minimum": 1000,
+        "default": 600000,
+        "description": "全局派单超时默认（10m）",
+        "type": "number"
+      },
+      "confirm": {
+        "additionalProperties": false,
+        "default": {},
+        "description": "确认档三层闸门（03 §6.1）",
+        "type": "object",
+        "required": [
+          "default",
+          "destructive",
+          "autoAllowList"
+        ],
+        "properties": {
+          "default": {
+            "default": "auto",
+            "description": "全局确认档默认（auto | required）",
+            "anyOf": [
+              {
+                "const": "auto",
+                "type": "string"
+              },
+              {
+                "const": "required",
+                "type": "string"
+              }
+            ]
+          },
+          "destructive": {
+            "default": "required",
+            "description": "破坏性操作固定确认档（第 3 层闸门）",
+            "anyOf": [
+              {
+                "const": "auto",
+                "type": "string"
+              },
+              {
+                "const": "required",
+                "type": "string"
+              }
+            ]
+          },
+          "autoAllowList": {
+            "default": [
+              "config.read",
+              "status",
+              "session.list",
+              "session.export",
+              "assets.inventory",
+              "assets.visibility-check",
+              "mcp.probe"
+            ],
+            "description": "低风险白名单（自动放行）",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "notifyCommand": {
+        "default": "",
+        "description": "完成通知 shell 命令（env 注入 HB_TASK_ID/HB_TAG/…）",
+        "type": "string"
+      },
+      "successNotifyMinDurationMs": {
+        "minimum": 0,
+        "default": 60000,
+        "description": "成功通知的最短耗时阈值（失败必推）",
+        "type": "number"
+      },
+      "statusLineEnabled": {
+        "default": true,
+        "description": "微信状态行开关",
+        "type": "boolean"
+      },
+      "taskboardFile": {
+        "default": "~/jarvis/taskboard.md",
+        "description": "taskboard 双源合并",
+        "type": "string"
+      },
+      "turnPrepareEnabled": {
+        "default": true,
+        "description": "每回合任务清单注入开关",
+        "type": "boolean"
+      },
+      "dailyReport": {
+        "additionalProperties": false,
+        "default": {},
+        "description": "21:00 日报开关",
+        "type": "object",
+        "required": [
+          "enabled",
+          "hour"
+        ],
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "21:00 日报开关",
+            "type": "boolean"
+          },
+          "hour": {
+            "minimum": 0,
+            "maximum": 23,
+            "default": 21,
+            "description": "日报推送小时",
+            "type": "number"
+          }
+        }
+      },
+      "eventRetentionDays": {
+        "minimum": 1,
+        "default": 30,
+        "description": "task_event 保留天数",
+        "type": "number"
+      },
+      "sampler": {
+        "additionalProperties": false,
+        "default": {},
+        "type": "object",
+        "required": [
+          "enabled",
+          "archiveDays"
+        ],
+        "properties": {
+          "enabled": {
+            "default": false,
+            "description": "进程内采样（默认关）",
+            "type": "boolean"
+          },
+          "archiveDays": {
+            "minimum": 1,
+            "default": 7,
+            "description": "采样归档天数",
+            "type": "number"
+          }
+        }
+      },
+      "opencode": {
+        "additionalProperties": false,
+        "default": {},
+        "description": "被管对象 opencode（03 §3.1）",
+        "type": "object",
+        "required": [
+          "serveUrl",
+          "auth",
+          "cliTimeoutMs"
+        ],
+        "properties": {
+          "serveUrl": {
+            "default": "http://127.0.0.1:4096",
+            "description": "serve HTTP 主通道",
+            "type": "string"
+          },
+          "auth": {
+            "default": "env:OPENCODE_SERVER_PASSWORD",
+            "description": "凭证引用（env: 前缀），不落明文；三级链读取见 03 §5.1",
+            "type": "string"
+          },
+          "cliTimeoutMs": {
+            "minimum": 1000,
+            "default": 120000,
+            "description": "CLI 兜底通道超时（内网链路慢，禁 30-40s 误杀）",
+            "type": "number"
+          }
+        }
+      },
+      "alertRetry": {
+        "additionalProperties": false,
+        "default": {},
+        "description": "告警送达失败重试",
+        "type": "object",
+        "required": [
+          "max",
+          "backoffMs"
+        ],
+        "properties": {
+          "max": {
+            "minimum": 0,
+            "default": 2,
+            "description": "告警送达失败重试次数",
+            "type": "number"
+          },
+          "backoffMs": {
+            "minimum": 0,
+            "default": 5000,
+            "description": "重试退避间隔毫秒",
+            "type": "number"
+          }
+        }
+      }
+    }
+  },
+  "name": "harness-bridge-opencode",
   "contracts": {
-    "tools": ["oc_run", "oc_tasks", "oc_status"]
+    "tools": [
+      "oc_run",
+      "oc_tasks",
+      "oc_status"
+    ]
   }
 }
