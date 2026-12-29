@@ -1,0 +1,3 @@
+{"type":"permission","tool":"bash","arguments":{"cmd":"npm install"}}
+{"type":"progress","text":"等待权限应答"}
+{"type":"error","message":"permission denied: bash（headless 权限请求默认 reject）"}

@@ -1,0 +1,2 @@
+{"type":"progress","text":"开始执行"}
+{"type":"error","message":"build failed: type error in src/x.ts"}
