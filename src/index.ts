@@ -8,9 +8,12 @@
  *   P0-3  tools (oc_run / oc_tasks / oc_status) + hooks + alerts + lost-sweep
  *   P0-4  build + validate + deploy + smoke + end-to-end dispatch verification
  */
-import { definePluginEntry } from "openclaw/plugin";
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
 export default definePluginEntry({
+  id: "harness-bridge-opencode",
+  name: "harness-bridge-opencode",
+  description: "Management and task-orchestration layer for opencode",
   async register() {
     // P0 batches register tools / hooks here.
   },

@@ -15,7 +15,9 @@
     "openclaw": ">=2026.12"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^24.0.0",
+    "openclaw": "^2026.12.22",
     "typescript": "^5.9.0",
     "vitest": "^3.0.0"
   },
@@ -26,5 +28,10 @@
     "test": "vitest run",
     "deploy": "./scripts/deploy.sh",
     "smoke": "./scripts/smoke.sh"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.52",
+    "better-sqlite3": "^13.2.0",
+    "yaml": "^2.9.1"
   }
 }
