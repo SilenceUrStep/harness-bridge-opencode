@@ -111,6 +111,7 @@ import {
   shouldTriggerDailyReport,
   DAILY_REPORT_DEFAULTS,
 } from './observability/daily-report.js';
+import { buildWidgetStats } from './observability/stats-summary.js';
 import {
   dispatchTaskAlert,
   dispatchSuccessNotify,
@@ -499,6 +500,19 @@ const entry = definePluginEntry({
         log.error(`${hook} 钩子异常（fail-open 不阻断宿主）：${err instanceof Error ? err.message : String(err)}`);
       },
     });
+    // ---- dashboard widget 数据源（01 §3 档1；operator.read Gateway RPC，manifest dataBindings 消费）----
+    api.registerGatewayMethod(
+      'harness-bridge-opencode.stats.summary',
+      (opts) => {
+        try {
+          opts.respond(true, buildWidgetStats(rt.ledger, rt.now()));
+        } catch (err) {
+          opts.respond(false, { error: err instanceof Error ? err.message : String(err) });
+        }
+      },
+      { scope: 'operator.read' },
+    );
+
     api.on('subagent_spawned', (event: SubagentSpawnEvent, ctx) => collector.onSpawned(event, ctx ?? undefined));
     api.on('subagent_progress', (event: SubagentProgressEvent, ctx) => collector.onProgress(event, ctx ?? undefined));
     api.on('subagent_ended', (event: SubagentEndEvent, ctx) => collector.onEnded(event, ctx ?? undefined));

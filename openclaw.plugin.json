@@ -240,6 +240,15 @@
     }
   },
   "name": "harness-bridge-opencode",
+  "dashboard": {
+    "dataBindings": [
+      {
+        "id": "stats.summary",
+        "method": "harness-bridge-opencode.stats.summary",
+        "description": "Daily ledger stats: task counts by status, management ops, success rate."
+      }
+    ]
+  },
   "contracts": {
     "tools": [
       "oc_run",
