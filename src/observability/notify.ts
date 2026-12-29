@@ -21,6 +21,7 @@ export const HB_ENV_KEYS = {
   exitCode: 'HB_EXIT_CODE',
   duration: 'HB_DURATION',
   logFile: 'HB_LOG_FILE',
+  reportText: 'HB_REPORT_TEXT',
 } as const;
 
 export interface NotifyPayload {
@@ -30,6 +31,8 @@ export interface NotifyPayload {
   exitCode?: number | null;
   durationMs?: number | null;
   logFile?: string | null;
+  /** 日报文本（daily-report 专用通道；经 HB_REPORT_TEXT env 注入，命令从该变量读取正文） */
+  reportText?: string | null;
 }
 
 export interface NotifyResult {
@@ -66,6 +69,7 @@ export function buildNotifyEnv(
   env[HB_ENV_KEYS.exitCode] = payload.exitCode === null || payload.exitCode === undefined ? '' : String(payload.exitCode);
   env[HB_ENV_KEYS.duration] = payload.durationMs === null || payload.durationMs === undefined ? '' : String(payload.durationMs);
   env[HB_ENV_KEYS.logFile] = payload.logFile ?? '';
+  env[HB_ENV_KEYS.reportText] = payload.reportText ?? '';
   return env;
 }
 

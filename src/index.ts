@@ -107,6 +107,11 @@ import {
 } from './hooks/subagent-events.js';
 import { runNotify } from './observability/notify.js';
 import {
+  claimThenSendDailyReport,
+  shouldTriggerDailyReport,
+  DAILY_REPORT_DEFAULTS,
+} from './observability/daily-report.js';
+import {
   dispatchTaskAlert,
   dispatchSuccessNotify,
   routeSettlementNotify,
@@ -527,12 +532,43 @@ const entry = definePluginEntry({
     sweepTimer = setInterval(() => runSweep('周期'), 60_000);
     sweepTimer.unref?.();
 
+    // ---- 每日日报（P1-2；claim-then-send 跨代际幂等，02 §6「日报提前至 P1 防功能空窗」）----
+    // tick 每分钟重读 claim 文件判定（不信任内存态——插件代际 retain 教训）；先占坑后发送。
+    const dailyReportConfig = {
+      enabled: cfg.dailyReport?.enabled ?? DAILY_REPORT_DEFAULTS.enabled,
+      hour: cfg.dailyReport?.hour ?? DAILY_REPORT_DEFAULTS.hour,
+      minute: 0,
+    };
+    let dailyReportTimer: ReturnType<typeof setInterval> | null = null;
+    const runDailyReportTick = (): void => {
+      if (!shouldTriggerDailyReport(dailyReportConfig, new Date())) return;
+      void claimThenSendDailyReport({
+        ledger: rt.ledger,
+        claimFile: join(rt.dataDir, 'daily-report-claims.json'),
+        notifyCommand: cfg.notifyCommand,
+      })
+        .then((outcome) => {
+          if (outcome.action === 'sent' || outcome.action.startsWith('send-failed') || outcome.action === 'no-command') {
+            log.info(`日报 tick：${outcome.action}（${outcome.note}）`);
+          }
+        })
+        .catch((err: unknown) => {
+          log.error(`日报 tick 异常（fail-open）：${err instanceof Error ? err.message : String(err)}`);
+        });
+    };
+    dailyReportTimer = setInterval(() => runDailyReportTick(), 60_000);
+    dailyReportTimer.unref?.();
+
     // ---- 网关停止：释放台账句柄（WAL 已在每次 sweep/checkpoint 时收口）----
     api.on('gateway_stop', async () => {
       try {
         if (sweepTimer !== null) {
           clearInterval(sweepTimer);
           sweepTimer = null;
+        }
+        if (dailyReportTimer !== null) {
+          clearInterval(dailyReportTimer);
+          dailyReportTimer = null;
         }
         rt.ledger.close();
       } catch {
