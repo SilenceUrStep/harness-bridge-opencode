@@ -58,12 +58,15 @@ export function defaultPidAlive(pid: number): boolean {
   }
 }
 
-/** 单条 running 记录的清扫判定（纯函数，可独立单测） */
+/** 单条 running 记录的清扫判定（纯函数，可独立单测；非 running 记录不在清扫语义内） */
 export function judgeLostCandidate(
   rec: TaskRecord,
   options: { now: number; pidAlive: (pid: number) => boolean; defaultTimeoutMs: number },
 ): { kind: LostSweepKind; reason: string } | null {
   const { now, pidAlive, defaultTimeoutMs } = options;
+
+  // 只清 running：pending-confirm 未派发（pid 无意义）、终态已结算（先到先得）均不在语义内
+  if (rec.status !== 'running') return null;
 
   // pid 消失：仅 exec/headless 兜底来源（acp 派单宿主执行，无本机 pid 语义）
   if ((rec.source === 'exec' || rec.source === 'headless') && typeof rec.pid === 'number' && !pidAlive(rec.pid)) {
