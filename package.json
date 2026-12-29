@@ -1,0 +1,30 @@
+{
+  "name": "harness-bridge-opencode",
+  "version": "0.0.1",
+  "description": "OpenClaw plugin: management and task-orchestration layer for opencode (successor of openclaw-plugin-harness-bridge)",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SilenceUrStep/harness-bridge-opencode.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "plugin:build": "npm run build && openclaw plugins build --entry ./dist/index.js",
+    "plugin:validate": "npm run build && openclaw plugins validate",
+    "test": "vitest run",
+    "deploy": "./scripts/deploy.sh",
+    "smoke": "./scripts/smoke.sh"
+  }
+}
