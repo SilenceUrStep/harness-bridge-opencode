@@ -2,7 +2,7 @@
   "id": "harness-bridge-opencode",
   "version": "0.1.0",
   "displayName": "harness-bridge-opencode",
-  "description": "Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status).",
+  "description": "Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status), and eight management-domain tools (oc_model/oc_auth/oc_mcp/oc_plugin/oc_assets/oc_session/oc_service/oc_config) behind a unified confirm gate.",
   "activation": {
     "onStartup": true
   },
@@ -244,7 +244,15 @@
     "tools": [
       "oc_run",
       "oc_tasks",
-      "oc_status"
+      "oc_status",
+      "oc_model",
+      "oc_auth",
+      "oc_mcp",
+      "oc_plugin",
+      "oc_assets",
+      "oc_session",
+      "oc_service",
+      "oc_config"
     ]
   }
 }

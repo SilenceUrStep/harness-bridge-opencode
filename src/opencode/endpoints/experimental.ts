@@ -81,6 +81,16 @@ export async function listMachines(client: OpencodeClient): Promise<Experimental
 // TODO(P2+)：POST /machine、machine/{name}/file/list/read/ticket、machine/link —— 等节点池拍板
 
 // ---------------------------------------------------------------------------
+// usage（/api/experimental/usage/limits —— 套餐用量额度，429 预警挂点）
+// ---------------------------------------------------------------------------
+
+/** GET /api/experimental/usage/limits — 用量额度观测（01 §2.1「429 预警挂点」） */
+export async function getUsageLimits(client: OpencodeClient): Promise<ExperimentalResult<unknown>> {
+  const endpoint = 'GET /api/experimental/usage/limits';
+  return experimentalResult(endpoint, await client.get('/api/experimental/usage/limits'));
+}
+
+// ---------------------------------------------------------------------------
 // worktree（/api/worktree —— 官方 worktree 管理，多任务隔离挂点）
 // ---------------------------------------------------------------------------
 

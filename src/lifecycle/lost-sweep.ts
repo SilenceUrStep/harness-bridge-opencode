@@ -106,6 +106,10 @@ export function sweepOnce(deps: LostSweepDeps): LostSweepResult {
   let skippedTerminal = 0;
 
   for (const rec of running) {
+    // 管理域（mgmt）卡不走 lost-sweep（P1-1 任务书）：pending-confirm 卡长时间等人
+    // 确认是常态，不可被超时清扫误标 lost。当前扫描只取 running 记录（pending-confirm
+    // 天然不在其列），此处守卫为显性口径——防未来扫描范围扩展时误伤。
+    if (rec.source === 'mgmt' && rec.status === 'pending-confirm') continue;
     const verdict = judgeLostCandidate(rec, { now: checkedAt, pidAlive, defaultTimeoutMs });
     if (verdict === null) continue;
     const result = ledger.updateTaskStatus(rec.id, 'lost', {

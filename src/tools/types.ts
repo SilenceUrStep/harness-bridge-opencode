@@ -14,6 +14,8 @@ import type { TagResolver } from '../core/tag-resolver.js';
 import type { OverlapGuard } from '../runner/retry.js';
 import type { McpProbeCache, McpProbeResult, ServeProbeResult } from '../opencode/health.js';
 import type { OpencodeClient } from '../opencode/client.js';
+import type { BinVerifyResult } from '../opencode/pitfalls.js';
+import type { CliRunResult } from '../opencode/cli.js';
 
 // ---------------------------------------------------------------------------
 // oc_status 聚合缓存条目（快照档 = 只读缓存；probe 档 = 刷新缓存）
@@ -62,6 +64,30 @@ export interface OcStatusDeps {
 }
 
 // ---------------------------------------------------------------------------
+// 管理域（D1-D7）运行时依赖（P1-1）
+// ---------------------------------------------------------------------------
+
+/**
+ * 管理域运行时依赖（P1-1；index.ts 装配注入，tools 层零配置知识）。
+ *
+ * 通道纪律（03 §3.1 HTTP→CLI→显性报错；P1-1 任务书）：
+ * - HTTP 经 clientFactory 构造 OpencodeClient；serve 不可用时仅 oc_auth login 与
+ *   oc_service 服务操作允许降级 CLI（runCli），其余显性报错
+ * - runCli 已绑定 config.opencode.cliTimeoutMs（内网禁 30-40s 误杀），调用方可覆盖 timeoutMs
+ * - backupDir：配置五步写 .bak.<ts> 快照与资产分发写前备份的落位目录（<dataDir>/backups）
+ */
+export interface OcMgmtDeps {
+  clientFactory: () => OpencodeClient;
+  runCli: (args: readonly string[], options?: { timeoutMs?: number }) => Promise<CliRunResult>;
+  /** 配置写/资产分发的写前备份落位（强制非空，writeConfigFiveStep 硬约束） */
+  backupDir: string;
+  /** opencode bin 完整性校验（坑防御 #2；plugin update/remove 后必须跑） */
+  verifyBin: () => Promise<BinVerifyResult>;
+  /** home 基准（漂移检测全局配置路径解析；测试可注入） */
+  home?: string;
+}
+
+// ---------------------------------------------------------------------------
 // 工具运行时（index.ts 装配注入）
 // ---------------------------------------------------------------------------
 
@@ -77,6 +103,8 @@ export interface OcToolsRuntime {
   overlapGuard: OverlapGuard;
   now: () => number;
   status: OcStatusDeps;
+  /** 管理域（D1-D7）依赖视图（P1-1） */
+  mgmt: OcMgmtDeps;
 }
 
 /** execute(config) → runtime 的惰性解析（index.ts 注入；未装配时显性报错） */

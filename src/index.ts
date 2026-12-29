@@ -33,7 +33,9 @@ import { ConfirmGate } from './core/confirm-gate.js';
 import type { TaskRecord } from './core/types.js';
 import { OverlapGuard } from './runner/retry.js';
 import { OpencodeClient, DEFAULT_REQUEST_TIMEOUT_MS } from './opencode/client.js';
+import { runCli as runCliImpl } from './opencode/cli.js';
 import { McpProbeCache } from './opencode/health.js';
+import { verifyOpencodeBin } from './opencode/pitfalls.js';
 import {
   ocRunExecutor,
   ocRunParameters,
@@ -49,7 +51,47 @@ import {
   ocStatusParameters,
   OC_STATUS_TOOL_NAME,
 } from './tools/oc-status.js';
-import { TtlCache, type OcToolDeps, type OcStatusDeps, type OcToolsRuntime } from './tools/types.js';
+import {
+  ocModelExecutor,
+  ocModelParameters,
+  OC_MODEL_TOOL_NAME,
+} from './tools/oc-model.js';
+import {
+  ocAuthExecutor,
+  ocAuthParameters,
+  OC_AUTH_TOOL_NAME,
+} from './tools/oc-auth.js';
+import {
+  ocMcpExecutor,
+  ocMcpParameters,
+  OC_MCP_TOOL_NAME,
+} from './tools/oc-mcp.js';
+import {
+  ocPluginExecutor,
+  ocPluginParameters,
+  OC_PLUGIN_TOOL_NAME,
+} from './tools/oc-plugin.js';
+import {
+  ocAssetsExecutor,
+  ocAssetsParameters,
+  OC_ASSETS_TOOL_NAME,
+} from './tools/oc-assets.js';
+import {
+  ocSessionExecutor,
+  ocSessionParameters,
+  OC_SESSION_TOOL_NAME,
+} from './tools/oc-session.js';
+import {
+  ocServiceExecutor,
+  ocServiceParameters,
+  OC_SERVICE_TOOL_NAME,
+} from './tools/oc-service.js';
+import {
+  ocConfigExecutor,
+  ocConfigParameters,
+  OC_CONFIG_TOOL_NAME,
+} from './tools/oc-config.js';
+import { TtlCache, type OcMgmtDeps, type OcStatusDeps, type OcToolDeps, type OcToolsRuntime } from './tools/types.js';
 import {
   createTurnPrepareHook,
   ledgerTaskLoader,
@@ -76,10 +118,22 @@ export const PLUGIN_ID = 'harness-bridge-opencode';
 export const PLUGIN_NAME = 'harness-bridge-opencode';
 export const PLUGIN_VERSION = '0.1.0';
 export const PLUGIN_DESCRIPTION =
-  'Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status).';
+  'Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status), and eight management-domain tools (oc_model/oc_auth/oc_mcp/oc_plugin/oc_assets/oc_session/oc_service/oc_config) behind a unified confirm gate.';
 
 /** 已注册工具名单（与 manifest contracts.tools 一致性单测门禁；02 §2.1） */
-export const PLUGIN_TOOL_NAMES = [OC_RUN_TOOL_NAME, OC_TASKS_TOOL_NAME, OC_STATUS_TOOL_NAME] as const;
+export const PLUGIN_TOOL_NAMES = [
+  OC_RUN_TOOL_NAME,
+  OC_TASKS_TOOL_NAME,
+  OC_STATUS_TOOL_NAME,
+  OC_MODEL_TOOL_NAME,
+  OC_AUTH_TOOL_NAME,
+  OC_MCP_TOOL_NAME,
+  OC_PLUGIN_TOOL_NAME,
+  OC_ASSETS_TOOL_NAME,
+  OC_SESSION_TOOL_NAME,
+  OC_SERVICE_TOOL_NAME,
+  OC_CONFIG_TOOL_NAME,
+] as const;
 
 /** MCP 探活/清单/默认模型缓存 TTL（01 §2.8：探活结果缓存 10 分钟） */
 const STATUS_CACHE_TTL_MS = 10 * 60_000;
@@ -143,6 +197,15 @@ function createRuntime(config: PluginConfig, logWarn: (message: string) => void)
     ledgerDbPath,
   };
 
+  // 管理域（D1-D7）依赖（P1-1）：HTTP 主通道 + CLI 兜底绑定 + 写前备份落位 + bin 自检
+  const clientFactory = statusDeps.clientFactory;
+  const mgmtDeps: OcMgmtDeps = {
+    clientFactory,
+    runCli: (args, options) => runCliImpl(args, { timeoutMs: config.opencode.cliTimeoutMs, ...options }),
+    backupDir: join(dataDir, 'backups'),
+    verifyBin: () => verifyOpencodeBin(),
+  };
+
   return {
     config,
     dataDir,
@@ -156,6 +219,7 @@ function createRuntime(config: PluginConfig, logWarn: (message: string) => void)
     overlapGuard: new OverlapGuard(),
     now: Date.now,
     status: statusDeps,
+    mgmt: mgmtDeps,
     alertDeps: {
       dataDir,
       send: (payload) => runNotify({ command: config.notifyCommand, payload }),
@@ -231,6 +295,90 @@ const toolEntry = defineToolPlugin({
         '+ MCP 清单与实调（结果刷新 10 分钟 TTL 缓存）。排障第一入口；MCP 健康结论以实调为准（list 状态不作结论）。',
       parameters: ocStatusParameters,
       execute: (params, config) => ocStatusExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_MODEL_TOOL_NAME,
+      label: 'OC Model',
+      description:
+        '模型管理（01 §2.1 D1）：action:list = provider/model 清单 + 当前默认模型（读直通，usage:true 附带用量额度' +
+        'experimental 标注）；action:switch-default = 默认模型切换（写，需确认——五步写流程 PATCH ' +
+        '/api/experimental/config + reload + 读回验证，写前自动备份）。serve 不可用显性报错。',
+      parameters: ocModelParameters,
+      execute: (params, config) => ocModelExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_AUTH_TOOL_NAME,
+      label: 'OC Auth',
+      description:
+        '凭证管理（01 §2.1 D1）：action:list = 凭证清单（读直通，输出经 redactRecord 脱敏——凭证字段只留尾 4 位）；' +
+        'action:switch = 切换激活凭证（写，需确认）；action:login/logout = 走 CLI 发起并提示人工' +
+        '（写，需确认；OAuth/device flow 插件只发起不代管交互）。switch 无 CLI 降级语义（serve 不可用显性报错）。',
+      parameters: ocAuthParameters,
+      execute: (params, config) => ocAuthExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_MCP_TOOL_NAME,
+      label: 'OC Mcp',
+      description:
+        'MCP 管理（01 §2.2 D2）：action:list = 清单+连接状态（读直通；list 状态不作健康结论，坑防御 #1）；' +
+        'action:connect = 单 server 启用（写，需确认，experimental 标注）；action:disconnect = 断开' +
+        '（破坏性，强制两段式——affects 实拉该 server list 状态）；action:config-add/config-remove = ' +
+        'opencode.jsonc mcp 段新增/删除（五步写流程，需确认）。',
+      parameters: ocMcpParameters,
+      execute: (params, config) => ocMcpExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_PLUGIN_TOOL_NAME,
+      label: 'OC Plugin',
+      description:
+        '插件管理（01 §2.3 D3）：action:list = 插件清单（读直通）；action:check = 更新检查（读直通）；' +
+        'action:update = 插件更新（写，需确认，更新后 bin 符号链接自检提示——坑防御 #2）；' +
+        'action:remove = 插件移除（破坏性，强制两段式——affects 实拉插件名+版本清单，走 CLI，移除后 bin 自检）。',
+      parameters: ocPluginParameters,
+      execute: (params, config) => ocPluginExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_ASSETS_TOOL_NAME,
+      label: 'OC Assets',
+      description:
+        '资产管理（01 §2.4 D4）：action:inventory = 四类资产盘点（读直通：agent/command/skill 只读 API + rules 目录扫描）；' +
+        'action:visibility-check = 命令可见性自检（读直通：按 cwd 比对磁盘命令 vs API 清单——cwd 不对命令不加载）；' +
+        'action:distribute = 资产分发（写，需确认：默认 dry-run 只出计划，apply:true 过闸门才落盘——' +
+        '写前备份 + 写后只读 API 比对；路径越界显性拒绝）。',
+      parameters: ocAssetsParameters,
+      execute: (params, config) => ocAssetsExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_SESSION_TOOL_NAME,
+      label: 'OC Session',
+      description:
+        '会话管理（01 §2.5 D5）：action:list/detail = 会话列表/详情（读直通）；action:interrupt = 中断会话' +
+        '（写，需确认——派单卡死处置手段）；action:archive = 批量归档清理（破坏性，强制两段式——' +
+        '按 olderThanDays 实拉将删会话清单→确认→逐个 DELETE，删除不可逆；时间不可解析的会话不进清单）。',
+      parameters: ocSessionParameters,
+      execute: (params, config) => ocSessionExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_SERVICE_TOOL_NAME,
+      label: 'OC Service',
+      description:
+        '服务进程管理（01 §2.6 D6）：action:health = serve 探活（读直通，HTTP 200+版本才判健康）；' +
+        'action:projects = 工作区注册清单（读直通）；action:patch-project = 工作区注册更新（写，需确认）；' +
+        'action:start/stop/restart = 服务操作（走 CLI；stop/restart 破坏性强制两段式——affects 实拉台账 ' +
+        'running 任务数，断开所有在跑会话；restart 后 best-effort 探活复核）。',
+      parameters: ocServiceParameters,
+      execute: (params, config) => ocServiceExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_CONFIG_TOOL_NAME,
+      label: 'OC Config',
+      description:
+        '基础设置（01 §2.7 D7）：action:read = 生效配置（读直通，输出经 redactRecord 脱敏）；' +
+        'action:write = 配置写（写，需确认——五步流程 读→改→校验→写→reload+读回验证，写前自动 .bak.<ts>，' +
+        '失败可从备份回滚）；action:drift = 配置漂移检测（读直通：全局 vs 工作区配置文件叶子路径 diff，' +
+        'JSONC 容错解析，差异值脱敏呈现）。',
+      parameters: ocConfigParameters,
+      execute: (params, config) => ocConfigExecutor(toolDeps)(params, config),
     }),
   ],
 });

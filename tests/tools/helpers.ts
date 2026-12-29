@@ -13,7 +13,7 @@ import { OverlapGuard } from '../../src/runner/retry.js';
 import { McpProbeCache } from '../../src/opencode/health.js';
 import { parseTagRegistry, type TagRegistry } from '../../src/config/tags.js';
 import type { DispatchDefaults } from '../../src/core/types.js';
-import { TtlCache, type OcStatusDeps, type OcToolDeps, type OcToolsRuntime } from '../../src/tools/types.js';
+import { TtlCache, type OcMgmtDeps, type OcStatusDeps, type OcToolDeps, type OcToolsRuntime } from '../../src/tools/types.js';
 
 /** 测试标签登记表（wb-dev=auto / prod-ops=required，含行为差异校验通过） */
 export const TEST_TAGS_YAML = `
@@ -46,6 +46,8 @@ export interface TestRuntimeOverrides {
   dispatchDefaults?: Partial<DispatchDefaults>;
   registry?: TagRegistry;
   statusDeps?: Partial<OcStatusDeps>;
+  /** 管理域依赖覆盖（P1-1：mock clientFactory/runCli/verifyBin 注入） */
+  mgmtDeps?: Partial<OcMgmtDeps>;
   /** 固定时钟（默认 Date.now） */
   now?: () => number;
 }
@@ -57,6 +59,7 @@ export interface TestRuntime {
   dir: string;
   ledgerDbPath: string;
   statusDeps: OcStatusDeps;
+  mgmtDeps: OcMgmtDeps;
   now: () => number;
 }
 
@@ -80,6 +83,21 @@ export function makeTestRuntime(overrides: TestRuntimeOverrides = {}): TestRunti
     ledgerDbPath,
     ...overrides.statusDeps,
   };
+  // 管理域依赖：默认全部显性报错（测试按需覆盖注入；backupDir 指向临时目录）
+  const mgmtDeps: OcMgmtDeps = {
+    clientFactory: () => {
+      throw new Error('mgmt.clientFactory 未注入（测试需 overrides.mgmtDeps 显式提供 mock client）');
+    },
+    runCli: async () => {
+      throw new Error('mgmt.runCli 未注入（测试需 overrides.mgmtDeps 显式提供 mock CLI）');
+    },
+    backupDir: join(dir, 'backups'),
+    verifyBin: async () => {
+      throw new Error('mgmt.verifyBin 未注入（测试需 overrides.mgmtDeps 显式提供）');
+    },
+    home: '/home/tester',
+    ...overrides.mgmtDeps,
+  };
   const rt: OcToolsRuntime = {
     ledger,
     tagResolver: new TagResolver(registry, dispatchDefaults),
@@ -89,8 +107,9 @@ export function makeTestRuntime(overrides: TestRuntimeOverrides = {}): TestRunti
     overlapGuard: new OverlapGuard(undefined, now),
     now,
     status: statusDeps,
+    mgmt: mgmtDeps,
   };
-  return { rt, deps: { runtime: () => rt }, ledger, dir, ledgerDbPath, statusDeps, now };
+  return { rt, deps: { runtime: () => rt }, ledger, dir, ledgerDbPath, statusDeps, mgmtDeps, now };
 }
 
 /** 临时目录生命周期挂接（beforeEach/afterEach 成对；dir 由调用方经 makeTestRuntime 独占） */

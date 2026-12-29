@@ -64,3 +64,13 @@ export function interruptSession(client: OpencodeClient, sessionId: string): Pro
   const path = `/api/session/${encodePathSegment(sessionId, 'POST /api/session/{id}/interrupt')}/interrupt`;
   return client.post(path);
 }
+
+/**
+ * DELETE /api/session/{id} — 删除单个会话（批量归档清理的执行原语，01 §2.5）。
+ * ⚠️ 破坏性且不可逆：调用方（tools/oc-session.ts）必须先按年龄/大小生成清单
+ * → 确认闸门（pending-confirm 卡）→ 才允许走到这里。
+ */
+export function deleteSession(client: OpencodeClient, sessionId: string): Promise<unknown> {
+  const path = `/api/session/${encodePathSegment(sessionId, 'DELETE /api/session/{id}')}`;
+  return client.delete(path);
+}

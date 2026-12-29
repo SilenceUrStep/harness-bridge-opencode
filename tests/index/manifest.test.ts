@@ -10,6 +10,14 @@ import { PLUGIN_TOOL_NAMES, PLUGIN_VERSION } from '../../src/index.js';
 import { OC_RUN_TOOL_NAME } from '../../src/tools/oc-run.js';
 import { OC_TASKS_TOOL_NAME } from '../../src/tools/oc-tasks.js';
 import { OC_STATUS_TOOL_NAME } from '../../src/tools/oc-status.js';
+import { OC_MODEL_TOOL_NAME } from '../../src/tools/oc-model.js';
+import { OC_AUTH_TOOL_NAME } from '../../src/tools/oc-auth.js';
+import { OC_MCP_TOOL_NAME } from '../../src/tools/oc-mcp.js';
+import { OC_PLUGIN_TOOL_NAME } from '../../src/tools/oc-plugin.js';
+import { OC_ASSETS_TOOL_NAME } from '../../src/tools/oc-assets.js';
+import { OC_SESSION_TOOL_NAME } from '../../src/tools/oc-session.js';
+import { OC_SERVICE_TOOL_NAME } from '../../src/tools/oc-service.js';
+import { OC_CONFIG_TOOL_NAME } from '../../src/tools/oc-config.js';
 
 const MANIFEST = JSON.parse(readFileSync(new URL('../../openclaw.plugin.json', import.meta.url), 'utf8')) as {
   id: string;
@@ -18,20 +26,47 @@ const MANIFEST = JSON.parse(readFileSync(new URL('../../openclaw.plugin.json', i
 };
 const PACKAGE = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
 
+/** 11 工具口径（P0 三编排 + P1-1 八管理域；顺序无关集合相等） */
+const EXPECTED_TOOL_NAMES = [
+  OC_RUN_TOOL_NAME,
+  OC_TASKS_TOOL_NAME,
+  OC_STATUS_TOOL_NAME,
+  OC_MODEL_TOOL_NAME,
+  OC_AUTH_TOOL_NAME,
+  OC_MCP_TOOL_NAME,
+  OC_PLUGIN_TOOL_NAME,
+  OC_ASSETS_TOOL_NAME,
+  OC_SESSION_TOOL_NAME,
+  OC_SERVICE_TOOL_NAME,
+  OC_CONFIG_TOOL_NAME,
+];
+
 describe('manifest contracts.tools 一致性门禁（02 §2.1）', () => {
-  it('manifest contracts.tools 恰为三工具名（顺序无关，集合相等）', () => {
-    expect([...MANIFEST.contracts.tools].sort()).toEqual([...PLUGIN_TOOL_NAMES].sort());
+  it('manifest contracts.tools 恰为 11 工具名（顺序无关，集合相等）', () => {
+    expect(MANIFEST.contracts.tools).toHaveLength(11);
+    expect([...MANIFEST.contracts.tools].sort()).toEqual([...EXPECTED_TOOL_NAMES].sort());
   });
 
-  it('PLUGIN_TOOL_NAMES 与三工具定义常量一致', () => {
-    expect(PLUGIN_TOOL_NAMES).toEqual([OC_RUN_TOOL_NAME, OC_TASKS_TOOL_NAME, OC_STATUS_TOOL_NAME]);
-    expect(PLUGIN_TOOL_NAMES).toEqual(['oc_run', 'oc_tasks', 'oc_status']);
+  it('PLUGIN_TOOL_NAMES 与 11 工具定义常量一致', () => {
+    expect(PLUGIN_TOOL_NAMES).toEqual(EXPECTED_TOOL_NAMES);
+    expect(PLUGIN_TOOL_NAMES).toEqual([
+      'oc_run',
+      'oc_tasks',
+      'oc_status',
+      'oc_model',
+      'oc_auth',
+      'oc_mcp',
+      'oc_plugin',
+      'oc_assets',
+      'oc_session',
+      'oc_service',
+      'oc_config',
+    ]);
   });
 
   it('manifest 无幻影工具（每个名字都有对应定义常量）', () => {
-    const known = [OC_RUN_TOOL_NAME, OC_TASKS_TOOL_NAME, OC_STATUS_TOOL_NAME];
     for (const name of MANIFEST.contracts.tools) {
-      expect(known).toContain(name);
+      expect(EXPECTED_TOOL_NAMES).toContain(name);
     }
   });
 });
