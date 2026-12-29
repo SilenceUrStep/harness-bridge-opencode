@@ -337,6 +337,10 @@ const entry = definePluginEntry({
         // 未知 outcome fail-loud 留痕（不定态，终态留给主通道/lifecycle 流）
         log.error(`未知 subagent outcome（task=${info.taskId ?? '无匹配'}）：${info.outcome}——fail-loud 记录原文`);
       },
+      onEndedUnmatched: (info) => {
+        // 排障留痕：证明事件已派发但未匹配台账（区分「事件未派发」与「派发未匹配」两类根因）
+        log.warn(`subagent_ended 无匹配台账任务（runId=${info.runId ?? '无'} child=${info.childSessionKey ?? '无'} outcome=${info.outcome}）`);
+      },
       onError: (err, hook) => {
         log.error(`${hook} 钩子异常（fail-open 不阻断宿主）：${err instanceof Error ? err.message : String(err)}`);
       },
@@ -345,19 +349,29 @@ const entry = definePluginEntry({
     api.on('subagent_progress', (event: SubagentProgressEvent, ctx) => collector.onProgress(event, ctx ?? undefined));
     api.on('subagent_ended', (event: SubagentEndEvent, ctx) => collector.onEnded(event, ctx ?? undefined));
 
-    // ---- lost-sweep 启动扫描一次（定时器挂载留 P0-4；01 §1.2 僵尸清扫）----
-    try {
-      const sweep = sweepOnce({ ledger: rt.ledger, defaultTimeoutMs: cfg.defaultTimeoutMs });
-      if (sweep.lostCount > 0) {
-        log.warn(`启动清扫：${sweep.lostCount} 条 running 残留已标 lost（另 ${sweep.skippedTerminal} 条终态竞态跳过）`);
+    // ---- lost-sweep：启动扫描一次 + 周期兜底定时器（01 §1.2 僵尸清扫；三路终态结算的第三路兜底）----
+    let sweepTimer: ReturnType<typeof setInterval> | null = null;
+    const runSweep = (phase: string): void => {
+      try {
+        const sweep = sweepOnce({ ledger: rt.ledger, defaultTimeoutMs: cfg.defaultTimeoutMs });
+        if (sweep.lostCount > 0) {
+          log.warn(`${phase}清扫：${sweep.lostCount} 条 running 残留已标 lost（另 ${sweep.skippedTerminal} 条终态竞态跳过）`);
+        }
+      } catch (err) {
+        log.error(`${phase} lost-sweep 失败（不影响主功能）：${err instanceof Error ? err.message : String(err)}`);
       }
-    } catch (err) {
-      log.error(`启动 lost-sweep 失败（不影响主功能）：${err instanceof Error ? err.message : String(err)}`);
-    }
+    };
+    runSweep('启动');
+    sweepTimer = setInterval(() => runSweep('周期'), 60_000);
+    sweepTimer.unref?.();
 
     // ---- 网关停止：释放台账句柄（WAL 已在每次 sweep/checkpoint 时收口）----
     api.on('gateway_stop', async () => {
       try {
+        if (sweepTimer !== null) {
+          clearInterval(sweepTimer);
+          sweepTimer = null;
+        }
         rt.ledger.close();
       } catch {
         // ignore

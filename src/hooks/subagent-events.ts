@@ -119,6 +119,8 @@ export interface SubagentCollectorDeps {
   onSettled?: (info: SettledInfo) => void;
   /** 未知 outcome fail-loud 出口 */
   onUnknownOutcome?: (info: { taskId: string | null; outcome: string }) => void;
+  /** subagent_ended 无匹配任务留痕出口（排障：区分「事件未派发」与「派发未匹配」） */
+  onEndedUnmatched?: (info: { runId: string | null; childSessionKey: string | null; outcome: string }) => void;
   /** fail-open 留痕出口（不抛出） */
   onError?: (err: unknown, hook: string) => void;
 }
@@ -354,6 +356,16 @@ export function createSubagentCollector(deps: SubagentCollectorDeps): SubagentCo
             }
           }
           stats.endedUnmatched += 1;
+                    try {
+                        deps.onEndedUnmatched?.({
+                            runId: firstString(event.runId),
+                            childSessionKey: firstString(event.targetSessionKey) ?? firstString(event.childSessionKey),
+                            outcome: String(rawOutcome),
+                        });
+                    }
+                    catch {
+                        // ignore
+                    }
           return;
         }
         if (isTerminalTaskStatus(rec.status)) {
