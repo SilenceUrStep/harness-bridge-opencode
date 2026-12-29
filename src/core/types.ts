@@ -198,6 +198,34 @@ export interface ExplicitDispatchParams {
   env?: Record<string, string>;
 }
 
+// ---------------------------------------------------------------------------
+// 子进程最小结构（opencode/cli.ts 与 runner/headless.ts 共用的可注入 spawn 面）
+// ---------------------------------------------------------------------------
+
+/** spawn 选项的最小视图（真实 node:child_process spawn 选项的结构子集） */
+export interface SpawnOptionsLike {
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+}
+
+/** 子进程最小结构：真实 ChildProcess 结构满足，测试可注入伪造实现（离线单测） */
+export interface ChildProcessLike {
+  readonly stdout: NodeJS.ReadableStream | null;
+  readonly stderr: NodeJS.ReadableStream | null;
+  readonly killed: boolean;
+  readonly exitCode: number | null;
+  on(event: 'close', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+  kill(signal?: NodeJS.Signals | number): boolean;
+}
+
+/** 可注入的 spawn 实现（单测离线：mock spawn，不拉起真实进程） */
+export type SpawnImpl = (
+  command: string,
+  args: readonly string[],
+  options?: SpawnOptionsLike,
+) => ChildProcessLike;
+
 /** 标签解析产物（派单计划输入） */
 export interface ResolvedDispatch {
   tag: string;
