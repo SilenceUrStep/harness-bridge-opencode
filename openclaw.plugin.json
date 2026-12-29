@@ -249,6 +249,9 @@
       }
     ]
   },
+  "uiCapabilities": [
+    "widget"
+  ],
   "contracts": {
     "tools": [
       "oc_run",

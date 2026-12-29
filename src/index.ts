@@ -487,6 +487,26 @@ const entry = definePluginEntry({
         void notifySettlement(info, rt).catch((err: unknown) => {
           log.error(`结算通知派发失败（task=${info.taskId}）：${err instanceof Error ? err.message : String(err)}`);
         });
+        // mailbox 写入端（P3 迁入；01 §1.2）：终态结算写 task.result 消息（pull-only，oc_tasks mailbox 消费）
+        try {
+          const record = info.record;
+          const runId = typeof record.meta?.['runId'] === 'string' ? (record.meta['runId'] as string) : null;
+          rt.ledger.appendMessage({
+            kind: 'result',
+            corrId: runId ?? info.taskId,
+            fromAgent: 'harness-bridge-opencode',
+            body: {
+              taskId: info.taskId,
+              status: record.status,
+              outcome: info.outcome,
+              reason: info.mapping.reason,
+              durationMs: record.durationMs,
+              title: record.title,
+            },
+          });
+        } catch (err) {
+          log.warn(`mailbox 写入失败（task=${info.taskId}，不阻断）：${err instanceof Error ? err.message : String(err)}`);
+        }
       },
       onUnknownOutcome: (info) => {
         // 未知 outcome fail-loud 留痕（不定态，终态留给主通道/lifecycle 流）
