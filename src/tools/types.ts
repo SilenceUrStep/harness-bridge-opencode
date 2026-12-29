@@ -112,6 +112,8 @@ export type RuntimeResolver = (config: unknown) => OcToolsRuntime;
 
 export interface OcToolDeps {
   runtime: RuntimeResolver;
+  /** 派单落卡回调（index.ts 装配注入 Workboard 投影；fire-and-forget，实现方自兜错） */
+  onTaskCreated?: (task: { id: string; title: string; tag: string | null }, ledger: import('../core/ledger.js').Ledger) => void;
 }
 
 // ---------------------------------------------------------------------------

@@ -112,6 +112,7 @@ import {
   DAILY_REPORT_DEFAULTS,
 } from './observability/daily-report.js';
 import { buildWidgetStats } from './observability/stats-summary.js';
+import { createWorkboardCard, updateWorkboardCard } from './observability/workboard.js';
 import {
   dispatchTaskAlert,
   dispatchSuccessNotify,
@@ -259,6 +260,21 @@ function getRuntime(rawConfig: unknown, logWarn: (message: string) => void = () 
 /** tools 层 deps：execute(config) → 运行时（fail-loud：配置不合法当场报错） */
 const toolDeps: OcToolDeps = {
   runtime: (config) => getRuntime(config),
+  // Workboard 落卡投影（P3；fail-open——workboard 插件 disabled 或 RPC 失败只留痕不阻断）
+  onTaskCreated: (task, ledger) => {
+    // 顶层无 register 期 log 句柄——投影日志走 console（与 log.warn 同前缀便于 grep）
+    void createWorkboardCard(
+      {
+        ledger,
+        log: {
+          info: (m) => console.info(`[harness-bridge-opencode] ${m}`),
+          warn: (m) => console.warn(`[harness-bridge-opencode] ${m}`),
+          error: (m) => console.error(`[harness-bridge-opencode] ${m}`),
+        },
+      },
+      task,
+    );
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -486,6 +502,13 @@ const entry = definePluginEntry({
         // fire-and-forget：告警链路自身带重试/落盘兜底，异常不冒泡到钩子
         void notifySettlement(info, rt).catch((err: unknown) => {
           log.error(`结算通知派发失败（task=${info.taskId}）：${err instanceof Error ? err.message : String(err)}`);
+        });
+        // Workboard 卡片终态同步（P3；fail-open）
+        void updateWorkboardCard(
+          { ledger: rt.ledger, log },
+          { id: info.taskId, status: info.record.status, title: info.record.title ?? info.taskId },
+        ).catch(() => {
+          // updateWorkboardCard 内部已 fail-open 留痕；此处兜异常防冒泡
         });
         // mailbox 写入端（P3 迁入；01 §1.2）：终态结算写 task.result 消息（pull-only，oc_tasks mailbox 消费）
         try {

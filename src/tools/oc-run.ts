@@ -215,6 +215,12 @@ export async function ocRunExecute(
       startedAt: now,
       meta: { ...metaSnapshot, label: plan.label },
     });
+    // Workboard 落卡（fail-open；投影实现方自兜错，异常不冒泡到工具层）
+    try {
+      deps.onTaskCreated?.({ id: rec.id, title: rec.title ?? rec.id, tag: resolved.tag }, rt.ledger);
+    } catch {
+      // 投影回调异常不阻断派单
+    }
     rt.ledger.appendEvent(rec.id, 'spawned', {
       label: plan.label,
       cwd: plan.cwd,
