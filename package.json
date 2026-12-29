@@ -1,6 +1,6 @@
 {
   "name": "harness-bridge-opencode",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "OpenClaw plugin: management and task-orchestration layer for opencode (successor of openclaw-plugin-harness-bridge)",
   "type": "module",
   "license": "MIT",

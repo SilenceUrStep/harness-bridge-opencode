@@ -1,20 +1,378 @@
 /**
- * harness-bridge-opencode — plugin entry.
+ * harness-bridge-opencode — 插件入口（P0-3 完整装配）。
  *
- * P0 skeleton placeholder. The register() assembly (tools / hooks /
- * observability / lifecycle) lands with the P0 batches:
- *   P0-1  config layer + core domain (ledger / tag resolver / confirm gate / dedup / redact)
- *   P0-2  opencode interaction layer + runner (ACP spawn / headless fallback / retry)
- *   P0-3  tools (oc_run / oc_tasks / oc_status) + hooks + alerts + lost-sweep
- *   P0-4  build + validate + deploy + smoke + end-to-end dispatch verification
+ * 装配面（旧仓 defineToolPlugin + definePluginEntry 双层形状，代码全新写）：
+ * 1. 工具注册——P0 三工具 oc_run / oc_tasks / oc_status（定义在 src/tools/，
+ *    manifest contracts.tools 只声明工具名字符串数组，清单一致性由单测门禁）
+ * 2. 配置接线——configSchema（复用 config/schema.ts typebox 唯一手写真源），
+ *    validatePluginConfig 校验 + 缺省填充（fail-loud）
+ * 3. 数据目录初始化——dataDir（~/$VAR 展开）→ ledger.db（SQLite WAL）+ tags.yaml
+ *    登记表加载（缺失 fail-open 启动、用到时显性报错）
+ * 4. 钩子接线——agent_turn_prepare / message_sending / subagent_spawned·progress·ended，
+ *    全部 fail-open（任何异常不阻断消息发送/回合开始）
+ * 5. 观测与兜底——告警（失败必推/重试/落盘补发）、lost-sweep 启动扫描一次
+ *    （定时器挂载留 P0-4）、gateway_stop 释放台账句柄
  */
-import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
-export default definePluginEntry({
-  id: "harness-bridge-opencode",
-  name: "harness-bridge-opencode",
-  description: "Management and task-orchestration layer for opencode",
-  async register() {
-    // P0 batches register tools / hooks here.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  buildJsonPluginConfigSchema,
+  definePluginEntry,
+} from 'openclaw/plugin-sdk/core';
+import {
+  defineToolPlugin,
+  getToolPluginMetadata,
+} from 'openclaw/plugin-sdk/tool-plugin';
+import { expandPath, dispatchDefaultsFromConfig } from './config/defaults.js';
+import { validatePluginConfig, pluginConfigSchema, type PluginConfig } from './config/schema.js';
+import { TagRegistry, loadTagRegistry, type TagFileDefaults } from './config/tags.js';
+import { Ledger } from './core/ledger.js';
+import { TagResolver } from './core/tag-resolver.js';
+import { ConfirmGate } from './core/confirm-gate.js';
+import type { TaskRecord } from './core/types.js';
+import { OverlapGuard } from './runner/retry.js';
+import { OpencodeClient, DEFAULT_REQUEST_TIMEOUT_MS } from './opencode/client.js';
+import { McpProbeCache } from './opencode/health.js';
+import {
+  ocRunExecutor,
+  ocRunParameters,
+  OC_RUN_TOOL_NAME,
+} from './tools/oc-run.js';
+import {
+  ocTasksExecutor,
+  ocTasksParameters,
+  OC_TASKS_TOOL_NAME,
+} from './tools/oc-tasks.js';
+import {
+  ocStatusExecutor,
+  ocStatusParameters,
+  OC_STATUS_TOOL_NAME,
+} from './tools/oc-status.js';
+import { TtlCache, type OcToolDeps, type OcStatusDeps, type OcToolsRuntime } from './tools/types.js';
+import {
+  createTurnPrepareHook,
+  ledgerTaskLoader,
+} from './hooks/turn-prepare.js';
+import { createStatusLineHook } from './hooks/statusline.js';
+import {
+  createSubagentCollector,
+  type SettledInfo,
+  type SubagentEndEvent,
+  type SubagentProgressEvent,
+  type SubagentSpawnEvent,
+} from './hooks/subagent-events.js';
+import { runNotify } from './observability/notify.js';
+import {
+  dispatchTaskAlert,
+  dispatchSuccessNotify,
+  routeSettlementNotify,
+  type AlertDeps,
+} from './observability/alert.js';
+import { sweepOnce } from './lifecycle/lost-sweep.js';
+
+export const PLUGIN_ID = 'harness-bridge-opencode';
+export const PLUGIN_NAME = 'harness-bridge-opencode';
+export const PLUGIN_VERSION = '0.1.0';
+export const PLUGIN_DESCRIPTION =
+  'Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status).';
+
+/** 已注册工具名单（与 manifest contracts.tools 一致性单测门禁；02 §2.1） */
+export const PLUGIN_TOOL_NAMES = [OC_RUN_TOOL_NAME, OC_TASKS_TOOL_NAME, OC_STATUS_TOOL_NAME] as const;
+
+/** MCP 探活/清单/默认模型缓存 TTL（01 §2.8：探活结果缓存 10 分钟） */
+const STATUS_CACHE_TTL_MS = 10 * 60_000;
+/** oc_status 聚合 serve 客户端请求超时（本地 serve；独立于 CLI 兜底 120s 口径） */
+const STATUS_REQUEST_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_MS;
+
+// ---------------------------------------------------------------------------
+// 运行时（index 装配层持有；tools/钩子经 deps 惰性解析）
+// ---------------------------------------------------------------------------
+
+interface PluginRuntimeState extends OcToolsRuntime {
+  config: PluginConfig;
+  dataDir: string;
+  tagsFile: string;
+  ledgerDbPath: string;
+  alertDeps: AlertDeps;
+}
+
+let runtimeRef: { key: string; rt: PluginRuntimeState } | null = null;
+
+const EMPTY_TAG_DEFAULTS: TagFileDefaults = {
+  cwd: null,
+  timeoutMs: null,
+  model: null,
+  agent: null,
+  confirm: null,
+};
+
+/** 标签登记表加载：缺失/损坏 fail-open 启动（空表）；oc_run 用到时 UnknownTagError 显性报错 */
+function loadTagRegistryFailOpen(tagsFilePath: string, logWarn: (message: string) => void): TagRegistry {
+  try {
+    return loadTagRegistry(tagsFilePath);
+  } catch (err) {
+    logWarn(`标签登记表加载失败（${tagsFilePath}）：${err instanceof Error ? err.message : String(err)}——以空表启动，oc_run 用到标签时将显性报错`);
+    return new TagRegistry(new Map(), EMPTY_TAG_DEFAULTS);
+  }
+}
+
+function createRuntime(config: PluginConfig, logWarn: (message: string) => void): PluginRuntimeState {
+  const dataDir = expandPath(config.dataDir);
+  mkdirSync(dataDir, { recursive: true });
+  const ledgerDbPath = join(dataDir, 'ledger.db');
+  const ledger = new Ledger(ledgerDbPath);
+
+  const tagsFile = config.tagsFile !== '' ? expandPath(config.tagsFile) : join(dataDir, 'tags.yaml');
+  const registry = loadTagRegistryFailOpen(tagsFile, logWarn);
+
+  const statusDeps: OcStatusDeps = {
+    clientFactory: () =>
+      new OpencodeClient({
+        baseUrl: config.opencode.serveUrl,
+        authRef: config.opencode.auth,
+        timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+      }),
+    serveCache: new TtlCache(STATUS_CACHE_TTL_MS),
+    mcpListCache: new TtlCache(STATUS_CACHE_TTL_MS),
+    defaultModelCache: new TtlCache(STATUS_CACHE_TTL_MS),
+    mcpProbeCache: new McpProbeCache(),
+    // MCP 实调通道（经会话 prompt）P2 oc_mcp 批次接线；null = list-only 结论（坑防御 #1）
+    mcpProbe: null,
+    ledgerDbPath,
+  };
+
+  return {
+    config,
+    dataDir,
+    tagsFile,
+    ledgerDbPath,
+    ledger,
+    tagResolver: new TagResolver(registry, dispatchDefaultsFromConfig(config)),
+    tagLookup: registry,
+    dispatchDefaults: dispatchDefaultsFromConfig(config),
+    confirmGate: new ConfirmGate(),
+    overlapGuard: new OverlapGuard(),
+    now: Date.now,
+    status: statusDeps,
+    alertDeps: {
+      dataDir,
+      send: (payload) => runNotify({ command: config.notifyCommand, payload }),
+      maxRetries: config.alertRetry.max,
+      backoffMs: config.alertRetry.backoffMs,
+      successNotifyMinDurationMs: config.successNotifyMinDurationMs,
+    },
+  };
+}
+
+/**
+ * 惰性运行时解析（validatePluginConfig 在此收口：工具/钩子拿到的是缺省填充后的配置）。
+ * 同配置复用同实例（WAL 单连接）；配置变化或重载重建（旧句柄关闭防 fd 泄漏）。
+ */
+function getRuntime(rawConfig: unknown, logWarn: (message: string) => void = () => {}): PluginRuntimeState {
+  const config = validatePluginConfig(rawConfig);
+  const key = JSON.stringify(config);
+  if (runtimeRef !== null && runtimeRef.key === key) return runtimeRef.rt;
+  if (runtimeRef !== null) {
+    try {
+      runtimeRef.rt.ledger.close();
+    } catch {
+      // 旧句柄关闭失败不影响新实例
+    }
+  }
+  const rt = createRuntime(config, logWarn);
+  runtimeRef = { key, rt };
+  return rt;
+}
+
+/** tools 层 deps：execute(config) → 运行时（fail-loud：配置不合法当场报错） */
+const toolDeps: OcToolDeps = {
+  runtime: (config) => getRuntime(config),
+};
+
+// ---------------------------------------------------------------------------
+// 工具注册（defineToolPlugin：typebox 参数 + execute；manifest 只声明名字清单）
+// ---------------------------------------------------------------------------
+
+const toolEntry = defineToolPlugin({
+  id: PLUGIN_ID,
+  name: PLUGIN_NAME,
+  description: PLUGIN_DESCRIPTION,
+  configSchema: pluginConfigSchema,
+  tools: (tool) => [
+    tool({
+      name: OC_RUN_TOOL_NAME,
+      label: 'OC Run',
+      description:
+        '标签驱动派单（01 §1.1）：tag-resolver 三级合并（显式参数 > 标签默认 > 全局默认）→ 确认档闸门' +
+        '（required 返回 pending-confirm 并落台账）→ 组装官方 ACP spawn 计划（thinShell，按返回体 instruction ' +
+        '立即执行 sessions_spawn）→ 台账落 running 记录并返回 {spawnPlan, taskId}；同任务重叠派单防御。' +
+        '未知标签显性报错并列出可用标签；cwd 兜底在结果中标注。',
+      parameters: ocRunParameters,
+      execute: (params, config) => ocRunExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_TASKS_TOOL_NAME,
+      label: 'OC Tasks',
+      description:
+        '任务台账查询（01 §1.2）：{taskId} 单任务详情（记录/参数快照/事件流）；{mailbox:true} 信箱消费' +
+        '（pull-only，取回即打消费标记，跨重启持久）；否则清单查询 {status?, tag?, source?, since?, limit?}' +
+        '（默认 50 条，摘要行：taskId ｜ tag ｜ 状态 ｜ 已耗时）。失败原因/耗时/token 进台账可审计。',
+      parameters: ocTasksParameters,
+      execute: (params, config) => ocTasksExecutor(toolDeps)(params, config),
+    }),
+    tool({
+      name: OC_STATUS_TOOL_NAME,
+      label: 'OC Status',
+      description:
+        '一站式状态（01 §2.8，双档）：默认快照档 = 台账 + TTL 缓存聚合（serve 健康/版本/默认模型/MCP 连接状态/' +
+        '磁盘占用/running 任务数），毫秒级零副作用可高频调用；probe:true 探测档 = 真跑 serve 探活 + 默认模型采集 ' +
+        '+ MCP 清单与实调（结果刷新 10 分钟 TTL 缓存）。排障第一入口；MCP 健康结论以实调为准（list 状态不作结论）。',
+      parameters: ocStatusParameters,
+      execute: (params, config) => ocStatusExecutor(toolDeps)(params, config),
+    }),
+  ],
+});
+
+// ---------------------------------------------------------------------------
+// 结算 → 告警/成功通知路由（fire-and-forget，绝不阻断钩子）
+// ---------------------------------------------------------------------------
+
+async function notifySettlement(info: SettledInfo, rt: PluginRuntimeState): Promise<void> {
+  const rec: TaskRecord = info.record;
+  const route = routeSettlementNotify(rec);
+  const taskInput = {
+    id: rec.id,
+    tag: rec.tag,
+    title: rec.title,
+    status: rec.status,
+    durationMs: rec.durationMs,
+    errorText: rec.errorText,
+  };
+  if (route === 'alert') {
+    await dispatchTaskAlert(taskInput, rt.alertDeps);
+    return;
+  }
+  if (route === 'success-notify') {
+    await dispatchSuccessNotify(taskInput, rt.alertDeps);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 插件入口（definePluginEntry：工具注册复用 toolEntry.register + 钩子接线）
+// ---------------------------------------------------------------------------
+
+const entry = definePluginEntry({
+  id: PLUGIN_ID,
+  name: PLUGIN_NAME,
+  description: PLUGIN_DESCRIPTION,
+  configSchema: buildJsonPluginConfigSchema(pluginConfigSchema as unknown as Record<string, unknown>),
+  register(api) {
+    // 配置收口：validatePluginConfig 校验 + 缺省填充（fail-loud：配置不合法插件拒绝启动）
+    const cfg = validatePluginConfig(api.pluginConfig ?? {});
+    const log = {
+      info: (message: string): void => {
+        try {
+          api.logger.info(`[harness-bridge-opencode] ${message}`);
+        } catch {
+          // 日志失败不影响主流程
+        }
+      },
+      warn: (message: string): void => {
+        try {
+          api.logger.warn(`[harness-bridge-opencode] ${message}`);
+        } catch {
+          // ignore
+        }
+      },
+      error: (message: string): void => {
+        try {
+          api.logger.error(`[harness-bridge-opencode] ${message}`);
+        } catch {
+          // ignore
+        }
+      },
+    };
+    const rt = getRuntime(cfg, log.warn);
+    log.info(`运行时就绪：dataDir=${rt.dataDir} tags=${rt.tagsFile} ledger=${rt.ledgerDbPath}`);
+
+    // 工具注册（defineToolPlugin 形状：manifest 名单一致性与 PLUGIN_TOOL_NAMES 由单测门禁）
+    toolEntry.register(api);
+
+    // ---- 钩子一：agent_turn_prepare（每回合注入 running/pending-confirm 清单，fail-open）----
+    if (cfg.turnPrepareEnabled !== false) {
+      api.on(
+        'agent_turn_prepare',
+        createTurnPrepareHook({
+          loadTasks: ledgerTaskLoader(() => rt.ledger),
+          timeoutMs: 2_000, // 2s 超时保护（03 §2.2）
+          maxLines: 15, // 注入文本 ≤15 行
+        }),
+      );
+    }
+
+    // ---- 钩子二：message_sending（出站状态行，fail-open 不阻断发送）----
+    if (cfg.statusLineEnabled !== false) {
+      api.on(
+        'message_sending',
+        createStatusLineHook({
+          ledger: () => rt.ledger,
+          taskboardFile: cfg.taskboardFile !== '' ? expandPath(cfg.taskboardFile) : null,
+          maxItems: 5, // 超 5 条折叠（01 §1.3）
+        }),
+      );
+    }
+
+    // ---- 钩子三：subagent_spawned/progress/ended（辅助通道，全 fail-open）----
+    // 结算 → 告警/成功通知经 onSettled 回调接线（hooks 不 import observability/，依赖规则）
+    const collector = createSubagentCollector({
+      ledger: () => rt.ledger,
+      onSettled: (info) => {
+        // fire-and-forget：告警链路自身带重试/落盘兜底，异常不冒泡到钩子
+        void notifySettlement(info, rt).catch((err: unknown) => {
+          log.error(`结算通知派发失败（task=${info.taskId}）：${err instanceof Error ? err.message : String(err)}`);
+        });
+      },
+      onUnknownOutcome: (info) => {
+        // 未知 outcome fail-loud 留痕（不定态，终态留给主通道/lifecycle 流）
+        log.error(`未知 subagent outcome（task=${info.taskId ?? '无匹配'}）：${info.outcome}——fail-loud 记录原文`);
+      },
+      onError: (err, hook) => {
+        log.error(`${hook} 钩子异常（fail-open 不阻断宿主）：${err instanceof Error ? err.message : String(err)}`);
+      },
+    });
+    api.on('subagent_spawned', (event: SubagentSpawnEvent, ctx) => collector.onSpawned(event, ctx ?? undefined));
+    api.on('subagent_progress', (event: SubagentProgressEvent, ctx) => collector.onProgress(event, ctx ?? undefined));
+    api.on('subagent_ended', (event: SubagentEndEvent, ctx) => collector.onEnded(event, ctx ?? undefined));
+
+    // ---- lost-sweep 启动扫描一次（定时器挂载留 P0-4；01 §1.2 僵尸清扫）----
+    try {
+      const sweep = sweepOnce({ ledger: rt.ledger, defaultTimeoutMs: cfg.defaultTimeoutMs });
+      if (sweep.lostCount > 0) {
+        log.warn(`启动清扫：${sweep.lostCount} 条 running 残留已标 lost（另 ${sweep.skippedTerminal} 条终态竞态跳过）`);
+      }
+    } catch (err) {
+      log.error(`启动 lost-sweep 失败（不影响主功能）：${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // ---- 网关停止：释放台账句柄（WAL 已在每次 sweep/checkpoint 时收口）----
+    api.on('gateway_stop', async () => {
+      try {
+        rt.ledger.close();
+      } catch {
+        // ignore
+      }
+    });
   },
 });
+
+// 保留 tool-plugin 元数据（openclaw plugins build 生成 manifest 依赖，旧仓同形状）
+const toolMeta = getToolPluginMetadata(toolEntry);
+if (toolMeta) {
+  Object.defineProperty(entry, Symbol.for('openclaw.plugin-sdk.tool-plugin.metadata'), {
+    value: toolMeta,
+    enumerable: false,
+  });
+}
+
+export default entry;

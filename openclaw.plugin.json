@@ -1,10 +1,10 @@
 {
   "id": "harness-bridge-opencode",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "displayName": "harness-bridge-opencode",
   "description": "Management and task-orchestration layer for opencode: tag-driven dispatch (oc_run), unified ledger (oc_tasks), one-shot status (oc_status), and the D1-D7 management domains over the opencode HTTP API / CLI.",
   "activation": "always",
   "contracts": {
-    "tools": []
+    "tools": ["oc_run", "oc_tasks", "oc_status"]
   }
 }

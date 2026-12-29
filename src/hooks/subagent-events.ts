@@ -339,7 +339,8 @@ export function createSubagentCollector(deps: SubagentCollectorDeps): SubagentCo
     async onEnded(event, ctx) {
       await safeRun('subagent_ended', () => {
         const ledger = deps.ledger();
-        const rec = matchTaskForEvent(ledger, { ...event, runId: firstString(event.runId) ?? undefined, childSessionKey: event.targetSessionKey });
+        const childKey = firstString(event.targetSessionKey) ?? firstString(event.childSessionKey);
+        const rec = matchTaskForEvent(ledger, { ...event, runId: firstString(event.runId) ?? undefined, childSessionKey: childKey ?? undefined });
         const rawOutcome = firstString(event.outcome) ?? undefined;
         const mapping = mapOutcome(rawOutcome);
         if (rec === null) {
