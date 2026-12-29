@@ -187,8 +187,6 @@ export function deepMergeConfig(base: Record<string, unknown>, patch: Record<str
   return out;
 }
 
-const MISSING = Symbol('config-path-missing');
-
 /** 收集补丁的叶子路径（对象递归展开；数组与标量视为叶子） */
 export function collectLeafPaths(value: Record<string, unknown>, prefix: readonly string[] = []): string[][] {
   const paths: string[][] = [];
@@ -206,14 +204,13 @@ export function collectLeafPaths(value: Record<string, unknown>, prefix: readonl
 export function getValueAtPath(record: Record<string, unknown>, path: readonly string[]): unknown {
   let current: unknown = record;
   for (const segment of path) {
-    if (!isPlainObject(current)) return MISSING;
+    if (!isPlainObject(current)) return undefined;
     current = current[segment];
   }
   return current;
 }
 
 function jsonEqual(a: unknown, b: unknown): boolean {
-  if (a === MISSING || b === MISSING) return false;
   return JSON.stringify(a) === JSON.stringify(b);
 }
 

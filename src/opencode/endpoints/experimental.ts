@@ -38,32 +38,33 @@ export function experimentalResult<T>(endpoint: string, data: T, note?: string):
 
 /** GET /api/experimental/automation — 定时任务清单 */
 export async function listAutomations(client: OpencodeClient): Promise<ExperimentalResult<unknown[]>> {
+  const path = '/api/experimental/automation';
   const endpoint = 'GET /api/experimental/automation';
-  return experimentalResult(endpoint, asArray(await client.get(endpoint), endpoint));
+  return experimentalResult(endpoint, asArray(await client.get(path), endpoint));
 }
 
 /** POST /api/experimental/automation — 创建定时任务（字段语义待 P2+ 实锤） */
 export async function createAutomation(client: OpencodeClient, input: Record<string, unknown>): Promise<ExperimentalResult<unknown>> {
   const endpoint = 'POST /api/experimental/automation';
-  return experimentalResult(endpoint, await client.post(endpoint, input));
+  return experimentalResult(endpoint, await client.post('/api/experimental/automation', input));
 }
 
 /** POST /api/experimental/automation/{id}/run — 立即触发一次 */
 export async function runAutomation(client: OpencodeClient, id: string): Promise<ExperimentalResult<unknown>> {
-  const endpoint = `POST /api/experimental/automation/${encodePathSegment(id, 'automation.run')}/run`;
-  return experimentalResult(endpoint, await client.post(endpoint));
+  const path = `/api/experimental/automation/${encodePathSegment(id, 'automation.run')}/run`;
+  return experimentalResult(`POST /api/experimental/automation/{id}/run`, await client.post(path));
 }
 
 /** POST /api/experimental/automation/{id}/pause — 暂停 */
 export async function pauseAutomation(client: OpencodeClient, id: string): Promise<ExperimentalResult<unknown>> {
-  const endpoint = `POST /api/experimental/automation/${encodePathSegment(id, 'automation.pause')}/pause`;
-  return experimentalResult(endpoint, await client.post(endpoint));
+  const path = `/api/experimental/automation/${encodePathSegment(id, 'automation.pause')}/pause`;
+  return experimentalResult(`POST /api/experimental/automation/{id}/pause`, await client.post(path));
 }
 
 /** POST /api/experimental/automation/{id}/resume — 恢复 */
 export async function resumeAutomation(client: OpencodeClient, id: string): Promise<ExperimentalResult<unknown>> {
-  const endpoint = `POST /api/experimental/automation/${encodePathSegment(id, 'automation.resume')}/resume`;
-  return experimentalResult(endpoint, await client.post(endpoint));
+  const path = `/api/experimental/automation/${encodePathSegment(id, 'automation.resume')}/resume`;
+  return experimentalResult(`POST /api/experimental/automation/{id}/resume`, await client.post(path));
 }
 
 // ---------------------------------------------------------------------------
@@ -72,8 +73,9 @@ export async function resumeAutomation(client: OpencodeClient, id: string): Prom
 
 /** GET /api/experimental/machine — 机器清单 */
 export async function listMachines(client: OpencodeClient): Promise<ExperimentalResult<unknown[]>> {
+  const path = '/api/experimental/machine';
   const endpoint = 'GET /api/experimental/machine';
-  return experimentalResult(endpoint, asArray(await client.get(endpoint), endpoint));
+  return experimentalResult(endpoint, asArray(await client.get(path), endpoint));
 }
 
 // TODO(P2+)：POST /machine、machine/{name}/file/list/read/ticket、machine/link —— 等节点池拍板
@@ -84,24 +86,29 @@ export async function listMachines(client: OpencodeClient): Promise<Experimental
 
 /** GET /api/worktree — worktree 清单 */
 export async function listWorktrees(client: OpencodeClient): Promise<ExperimentalResult<unknown[]>> {
+  const path = '/api/worktree';
   const endpoint = 'GET /api/worktree';
-  return experimentalResult(endpoint, asArray(await client.get(endpoint), endpoint));
+  return experimentalResult(endpoint, asArray(await client.get(path), endpoint));
 }
 
 /** POST /api/worktree — 创建 worktree（字段语义待 P2+ 实锤） */
 export async function createWorktree(client: OpencodeClient, input: Record<string, unknown>): Promise<ExperimentalResult<unknown>> {
   const endpoint = 'POST /api/worktree';
-  return experimentalResult(endpoint, await client.post(endpoint, input));
+  return experimentalResult(endpoint, await client.post('/api/worktree', input));
 }
 
 /** POST /api/worktree/refresh — 刷新 worktree 状态 */
 export async function refreshWorktrees(client: OpencodeClient): Promise<ExperimentalResult<unknown>> {
   const endpoint = 'POST /api/worktree/refresh';
-  return experimentalResult(endpoint, await client.post(endpoint));
+  return experimentalResult(endpoint, await client.post('/api/worktree/refresh'));
 }
 
 /** DELETE /api/worktree/{id} — 删除 worktree（⚠️ 破坏性，调用方须过确认闸门） */
 export async function deleteWorktree(client: OpencodeClient, id: string): Promise<ExperimentalResult<unknown>> {
-  const endpoint = `DELETE /api/worktree/${encodePathSegment(id, 'worktree.delete')}`;
-  return experimentalResult(endpoint, await client.delete(endpoint), 'experimental 端点且为破坏性操作：删除前须确认（03 §6.1 第 3 层闸门）');
+  const path = `/api/worktree/${encodePathSegment(id, 'worktree.delete')}`;
+  return experimentalResult(
+    'DELETE /api/worktree/{id}',
+    await client.delete(path),
+    'experimental 端点且为破坏性操作：删除前须确认（03 §6.1 第 3 层闸门）',
+  );
 }
