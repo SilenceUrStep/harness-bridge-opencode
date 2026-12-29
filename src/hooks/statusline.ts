@@ -54,8 +54,8 @@ export type MessageSendingHookHandler = (
 // taskboard.md「进行中」段解析（防御性：段缺失/空段/格式漂移均返回空数组）
 // ---------------------------------------------------------------------------
 
-/** 进行中段标题：`## 🔄 进行中` / `### 进行中` 等变体 */
-const RUNNING_SECTION_RE = /^#{1,6}\s*(?:.*(?:进行中|in-progress|IN-PROGRESS).*)\s*$/;
+/** 进行中段标题：`## 🔄 进行中` / `### In-Progress` 等变体（英文大小写不敏感） */
+const RUNNING_SECTION_RE = /^#{1,6}\s*(?:.*(?:进行中|in-progress).*)\s*$/i;
 const ANY_HEADING_RE = /^#{1,6}\s+/;
 
 /**

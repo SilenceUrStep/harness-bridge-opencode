@@ -84,7 +84,10 @@ export async function buildTurnInjection(deps: TurnPrepareDeps): Promise<string 
   const timeoutMs = deps.timeoutMs ?? TURN_PREPARE_DEFAULT_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
   const loaded = await Promise.race([
-    Promise.resolve(deps.loadTasks()).catch(() => null),
+    // 先微任务化：装载器的同步 throw 归一为 rejected promise（fail-open 接住）
+    Promise.resolve()
+      .then(() => deps.loadTasks())
+      .catch(() => null),
     new Promise<null>((resolve) => {
       const timer = setTimeout(() => resolve(null), timeoutMs);
       timer.unref?.();
