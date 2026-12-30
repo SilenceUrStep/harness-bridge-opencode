@@ -41,6 +41,21 @@ describe('createWorkboardCard（落卡）', () => {
     expect(logs.some((l) => l.startsWith('info:Workboard 卡片已建'))).toBe(true);
   });
 
+  it('建卡返回嵌套形状 {card:{id}} → 同样解析出 cardId 并写入 meta.workboardCardId', async () => {
+    const rec = env.ledger.insertTask({ tag: 'wb-dev', title: '任务E', status: 'running', source: 'acp', startedAt: clock, meta: {} });
+    const r = await createWorkboardCard(
+      { ledger: env.ledger, log: logStub, call: async (method) => {
+        expect(method).toBe('workboard.cards.create');
+        return { card: { id: 'card_nested_1' } };
+      } },
+      { id: rec.id, title: '任务E', tag: 'wb-dev' },
+    );
+    expect(r.cardId).toBe('card_nested_1');
+    expect(env.ledger.getTask(rec.id)?.meta?.['workboardCardId']).toBe('card_nested_1');
+    expect(logs.some((l) => l.startsWith('info:Workboard 卡片已建'))).toBe(true);
+    expect(logs.some((l) => l.startsWith('warn:'))).toBe(false);
+  });
+
   it('RPC 失败 → fail-open（不抛出、不写锚、留痕）', async () => {
     const rec = env.ledger.insertTask({ tag: '', title: 'B', status: 'running', source: 'acp', startedAt: clock, meta: {} });
     const r = await createWorkboardCard(

@@ -58,6 +58,17 @@ async function callWorkboard(method: string, params: Record<string, unknown>): P
   return sdk.callGatewayTool<Record<string, unknown>>(method, { timeoutMs: 15_000 }, params);
 }
 
+/** 卡片 id 解析：兼容顶层 id、顶层 cardId、嵌套 {card:{id}} 三种返回形状 */
+function parseCardId(result: Record<string, unknown>): string | null {
+  if (typeof result['id'] === 'string') return result['id'];
+  if (typeof result['cardId'] === 'string') return result['cardId'];
+  const card = result['card'];
+  if (typeof card === 'object' && card !== null && typeof (card as Record<string, unknown>)['id'] === 'string') {
+    return (card as Record<string, unknown>)['id'] as string;
+  }
+  return null;
+}
+
 /** 派单落卡：oc_run 落 running 卡（title 截 180 字符——卡片字段上限） */
 export async function createWorkboardCard(
   deps: WorkboardCallDeps,
@@ -72,7 +83,7 @@ export async function createWorkboardCard(
       labels: ['harness-bridge-opencode', task.tag ?? 'notag'].map((l) => l.slice(0, 40)),
       notes: `taskId: ${task.id}`,
     });
-    const cardId = typeof result['id'] === 'string' ? result['id'] : typeof result['cardId'] === 'string' ? result['cardId'] : null;
+    const cardId = parseCardId(result);
     if (cardId !== null) {
       deps.ledger.updateTaskStatus(task.id, 'running', { meta: { workboardCardId: cardId } });
       deps.log.info(`Workboard 卡片已建（task=${task.id}, card=${cardId}）`);
